@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""
-Continuous Headless Whisper Dictation
-- Runs with no popup or GUI window.
-- Continuously types into the active window as you talk (like ChatGPT voice typing).
-- Saves recorded audio samples under /home/felix/Music/whisper-recordings/ with incremental IDs.
-"""
-
 import os
 import sys
 import glob
