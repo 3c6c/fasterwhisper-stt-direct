@@ -1,14 +1,17 @@
 #!/bin/bash
-# Toggle script for continuous headless Whisper voice dictation
+set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV_PATH="$SCRIPT_DIR/venv/bin/activate"
 
-if [ -f "$VENV_PATH" ]; then
-    source "$VENV_PATH"
+if [ -f "$SCRIPT_DIR/venv/bin/activate" ]; then
+    source "$SCRIPT_DIR/venv/bin/activate"
 fi
 
-export LD_LIBRARY_PATH="$VIRTUAL_ENV/lib/python3.14/site-packages/nvidia/cublas/lib:$VIRTUAL_ENV/lib/python3.14/site-packages/nvidia/cudnn/lib:$LD_LIBRARY_PATH"
+CUBLAS_LIB=$(find "$SCRIPT_DIR/venv/lib" -type d -path "*/nvidia/cublas/lib" 2>/dev/null | head -n 1)
+CUDNN_LIB=$(find "$SCRIPT_DIR/venv/lib" -type d -path "*/nvidia/cudnn/lib" 2>/dev/null | head -n 1)
 
-# Run with --toggle so subsequent hotkey presses start / stop dictation
-python3 "$SCRIPT_DIR/whisper_stream.py" --toggle "$@"
+if [ -n "$CUBLAS_LIB" ] && [ -n "$CUDNN_LIB" ]; then
+    export LD_LIBRARY_PATH="$CUBLAS_LIB:$CUDNN_LIB:$LD_LIBRARY_PATH"
+fi
+
+exec python3 "$SCRIPT_DIR/whisper_stream.py" --toggle "$@"
