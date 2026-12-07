@@ -47,7 +47,7 @@ from faster_whisper.vad import get_vad_model
 
 SAMPLE_RATE = 16000
 VAD_FRAME_SIZE = 512
-PID_FILE = "/tmp/whisper_stream.pid"
+PID_FILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "whisper_stream.pid")
 DEFAULT_RECORDINGS_DIR = os.path.expanduser("~/Music/whisper-recordings")
 
 SILENCE_HALLUCINATIONS = {
@@ -124,7 +124,7 @@ def get_next_recording_path(recordings_dir: str) -> str:
 class ContinuousWhisperTranscriber:
     def __init__(
         self,
-        model_name: str = "large-v3",
+        model_name: str = "large-v3-turbo",
         device: str = "cuda",
         compute_type: str = "float16",
         recordings_dir: str = DEFAULT_RECORDINGS_DIR,
@@ -147,8 +147,8 @@ class ContinuousWhisperTranscriber:
         self.language = language
         self.initial_prompt = initial_prompt
 
-        print(f"Loading {model_name} on {device} ({compute_type})...")
-        self.model = self._load_model(model_name, device, compute_type)
+        self.model_args = (model_name, device, compute_type)
+        self.model = None  # loaded in run() after the mic opens, so no speech is lost during load
         self.vad_model = get_vad_model()
 
         self.audio_queue = queue.Queue()
@@ -319,9 +319,16 @@ class ContinuousWhisperTranscriber:
 
         self._transcribe_and_type(audio_to_transcribe, voice_sec)
 
+    def _process_chunk(self, remainder: np.ndarray, chunk: np.ndarray) -> np.ndarray:
+        if len(remainder) > 0:
+            chunk = np.concatenate([remainder, chunk])
+        num_frames = len(chunk) // self.frame_size
+        for i in range(num_frames):
+            self._process_frame(chunk[i * self.frame_size : (i + 1) * self.frame_size])
+        return chunk[num_frames * self.frame_size :]
+
     def run(self):
         self.running = True
-        notify("🎤 Whisper Live Typing", "Listening... Speak into microphone to type.")
         print("\n" + "=" * 60)
         print("  Whisper Live Dictation Active")
         print("  - Speak normally; words stream into active focused window.")
@@ -339,21 +346,19 @@ class ContinuousWhisperTranscriber:
             blocksize=self.frame_size,
             callback=self._audio_callback,
         ):
+            notify("🎤 Whisper Live Typing", "Listening... speak now, text appears once the model is loaded.")
+            print(f"Loading {self.model_args[0]} on {self.model_args[1]} ({self.model_args[2]})...")
+            self.model = self._load_model(*self.model_args)
             while self.running:
                 try:
                     chunk = self.audio_queue.get(timeout=0.1)
                 except queue.Empty:
                     continue
+                remainder = self._process_chunk(remainder, chunk)
 
-                if len(remainder) > 0:
-                    chunk = np.concatenate([remainder, chunk])
-
-                num_frames = len(chunk) // self.frame_size
-                remainder = chunk[num_frames * self.frame_size :]
-
-                for i in range(num_frames):
-                    frame = chunk[i * self.frame_size : (i + 1) * self.frame_size]
-                    self._process_frame(frame)
+        # Stream is closed: transcribe audio still queued (e.g. stop pressed during model load).
+        while not self.audio_queue.empty():
+            remainder = self._process_chunk(remainder, self.audio_queue.get_nowait())
 
         if self.speech_buffer:
             self._flush_speech()
@@ -368,15 +373,14 @@ def handle_toggle():
         try:
             with open(PID_FILE, "r") as f:
                 pid = int(f.read().strip())
-            os.kill(pid, 0)
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                if b"whisper_stream.py" not in f.read():
+                    raise ProcessLookupError  # PID reused by another program: stale file
+            # PID file is left for the running process to remove on exit, blocking a double start while it flushes.
             os.kill(pid, signal.SIGINT)
-            try:
-                os.remove(PID_FILE)
-            except OSError:
-                pass
             notify("🛑 Whisper Stopped", "Voice dictation stopped.")
             sys.exit(0)
-        except (ProcessLookupError, ValueError):
+        except (ProcessLookupError, FileNotFoundError, ValueError):
             try:
                 os.remove(PID_FILE)
             except OSError:
@@ -402,7 +406,7 @@ def cleanup_pid():
 def main():
     parser = argparse.ArgumentParser(description="Continuous Whisper Voice Dictation")
     parser.add_argument("--toggle", action="store_true", help="Toggle start/stop")
-    parser.add_argument("--model", type=str, default="large-v3", help="Model name (default: large-v3)")
+    parser.add_argument("--model", type=str, default="large-v3-turbo", help="Model name (default: large-v3-turbo)")
     parser.add_argument("--device", type=str, default="cuda", help="Device (default: cuda)")
     parser.add_argument("--compute-type", type=str, default="float16", help="Compute type (default: float16)")
     parser.add_argument("--recordings-dir", type=str, default=DEFAULT_RECORDINGS_DIR, help="Audio output directory")

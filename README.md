@@ -49,7 +49,7 @@ bindsym $mod+Shift+d exec --no-startup-id ~/.local/share/whisper-hotkey/whisper-
 | Flag | Default | Description |
 |---|---|---|
 | `--toggle` | `False` | Toggle start/stop via PID file |
-| `--model` | `large-v3` | Faster-Whisper model name |
+| `--model` | `large-v3-turbo` | Faster-Whisper model name |
 | `--device` | `cuda` | `cuda` or `cpu` |
 | `--compute-type` | `float16` | Precision (`float16`, `int8_float16`, `int8`) |
 | `--phrase-pause` | `0.6` | Silence duration (seconds) before finalizing phrase |
